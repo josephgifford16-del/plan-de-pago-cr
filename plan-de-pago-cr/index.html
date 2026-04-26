@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Plan de Pago C.R.</title>
+  <meta name="theme-color" content="#5eb837" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Plan de Pago" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: 'Segoe UI', sans-serif; background: #f4f6f8; }
+    input, select, button { font-family: inherit; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useMemo } = React;
+    const GREEN = "#5eb837", TEAL = "#45ada2", GRAY = "#898989";
+
+    const fmt = (n, dec = 2) => isNaN(n) || n == null ? "" :
+      Number(n).toLocaleString("en-US", { minimumFractionDigits: dec, maximumFractionDigits: dec });
+
+    function parseDate(str) {
+      const [y, m, d] = str.split("-").map(Number);
+      return new Date(y, m - 1, d);
+    }
+
+    function fmtFecha(d) {
+      return `${String(d.getDate()).padStart(2,"0")}/${String(d.getMonth()+1).padStart(2,"0")}/${d.getFullYear()}`;
+    }
+
+    function calcSegSD(monto, edad) {
+      const e = parseInt(edad) || 0;
+      const base = monto * 0.50 / 1000;
+      let pct = 0;
+      if (e >= 75) pct = 1.50;
+      else if (e >= 70) pct = 1.00;
+      else if (e >= 64) pct = 0.50;
+      return base * (1 + pct);
+    }
+
+    function labelRecargo(edad) {
+      const e = parseInt(edad) || 0;
+      if (e < 64)  return "Sin recargo (< 64 años)";
+      if (e <= 69) return "+50% (64–69 años)";
+      if (e <= 74) return "+100% (70–74 años)";
+      return "+150% (75+ años)";
+    }
+
+    function Field({ label, children, note }) {
+      return (
+        <div style={{ display:"flex", flexDirection:"column", gap:3 }}>
+          <label style={{ fontSize:12, fontWeight:700, color:"#333" }}>{label}</label>
+          {children}
+          {note && <span style={{ fontSize:11, color:GRAY }}>{note}</span>}
+        </div>
+      );
+    }
+
+    function Input({ value, onChange, type="number", min, step, suffix }) {
+      return (
+        <div style={{ display:"flex", alignItems:"center", gap:4 }}>
+          <input type={type} value={value} min={min} step={step}
+            onChange={e => onChange(e.target.value)}
+            style={{ border:"1.5px solid #ddd", borderRadius:6, padding:"6px 10px", fontSize:14, width:"100%", color:"#000" }}
+            onFocus={e => e.target.style.borderColor=TEAL}
+            onBlur={e => e.target.style.borderColor="#ddd"} />
+          {suffix && <span style={{ fontSize:13, color:GRAY, whiteSpace:"nowrap" }}>{suffix}</span>}
+        </div>
+      );
+    }
+
+    function Sel({ value, onChange, options }) {
+      return (
+        <select value={value} onChange={e => onChange(e.target.value)}
+          style={{ border:"1.5px solid #ddd", borderRadius:6, padding:"6px 10px", fontSize:14, color:"#000", background:"#fff" }}>
+          {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </select>
+      );
+    }
+
+    function App() {
+      const [moneda, setMoneda]               = useState("USD");
+      const [tc, setTc]                       = useState(520);
+      const [montoUSD, setMontoUSD]           = useState(1500);
+      const [tasaMensual, setTasaMensual]     = useState(2.53);
+      const [plazo, setPlazo]                 = useState(12);
+      const [comisionPct, setComisionPct]     = useState(0);
+      const [edad, setEdad]                   = useState(35);
+      const [fechaEntrega, setFechaEntrega]   = useState("2026-03-16");
+      const [fechaPC, setFechaPC]             = useState("2026-04-10");
+      const [modalidad, setModalidad]         = useState("nivelada");
+      const [tab, setTab]                     = useState("params");
+
+      const sym = moneda === "USD" ? "$" : "₡";
+      const tcVal = parseFloat(tc) || 1;
+      const SEG_VIDA = 1.52;
+
+      const montoDisplay = moneda === "USD" ? montoUSD : montoUSD * tcVal;
+      const handleMonto = val => {
+        const v = parseFloat(val) || 0;
+        setMontoUSD(moneda === "USD" ? v : v / tcVal);
+      };
+
+      const comisionMonto   = ((parseFloat(comisionPct)||0)/100) * montoUSD;
+      const comisionDisplay = moneda === "USD" ? comisionMonto : comisionMonto * tcVal;
+
+      const fechaVenc = useMemo(() => {
+        const d = parseDate(fechaPC);
+        if (isNaN(d)) return "—";
+        d.setMonth(d.getMonth() + (parseInt(plazo)||0) - 1);
+        return fmtFecha(d);
+      }, [fechaPC, plazo]);
+
+      const schedule = useMemo(() => {
+        const M = montoUSD, tm = (parseFloat(tasaMensual)||0)/100, n = parseInt(plazo)||0;
+        if (M<=0||tm<=0||n<=0) return [];
+
+        const fechas = [];
+        let fp = parseDate(fechaPC);
+        fechas.push({ fp: new Date(fp), dias: Math.max(1, Math.round((fp - parseDate(fechaEntrega))/86400000)) });
+        for (let i=1;i<n;i++) {
+          const prev = new Date(fp);
+          fp = new Date(prev); fp.setMonth(fp.getMonth()+1);
+          fechas.push({ fp: new Date(fp), dias: Math.round((fp-prev)/86400000) });
+        }
+
+        const pmtStd = (M*tm*Math.pow(1+tm,n))/(Math.pow(1+tm,n)-1);
+        let cuotaBase = pmtStd;
+        if (modalidad==="nivelada") {
+          for (let it=0;it<200;it++) {
+            let s=M;
+            for (const {dias} of fechas) s = Math.max(0, s-(cuotaBase - s*(tm/30)*dias));
+            if (Math.abs(s)<0.0001) break;
+            cuotaBase += s/n;
+          }
+          cuotaBase = Math.ceil(cuotaBase*100)/100;
+        }
+
+        const segTotal = SEG_VIDA + calcSegSD(M, edad);
+        const rows=[], conv = moneda==="USD"?1:tcVal;
+        let saldo=M;
+
+        for (let i=0;i<n;i++) {
+          const {fp:fpR, dias} = fechas[i];
+          const idx=i+1, esUltima=idx===n;
+          const interes = saldo*(tm/30)*dias;
+          let principal, saldoFinal, total, rowInt, rowSeg;
+
+          if (modalidad==="nivelada") {
+            principal  = esUltima ? saldo : Math.max(0,cuotaBase-interes);
+            saldoFinal = esUltima ? 0 : Math.max(0,saldo-principal);
+            rowInt=interes; rowSeg=segTotal;
+            total=(esUltima?principal+interes:cuotaBase)+segTotal;
+          } else {
+            principal=esUltima?saldo:0; saldoFinal=esUltima?0:saldo;
+            if (esUltima) {
+              rowInt=fechas.reduce((a,{dias:d})=>a+M*(tm/30)*d,0);
+              rowSeg=segTotal*n; total=M+rowInt+rowSeg;
+            } else { rowInt=0; rowSeg=0; total=0; }
+          }
+
+          rows.push({ n:idx, esUltima, fecha:fmtFecha(fpR), dias,
+            principal:principal*conv, interes:rowInt*conv, seguro:rowSeg*conv,
+            total:total*conv, saldoInicial:saldo*conv, saldoFinal:saldoFinal*conv });
+          saldo=saldoFinal;
+        }
+        return rows;
+      }, [montoUSD,tasaMensual,plazo,edad,fechaEntrega,fechaPC,modalidad,moneda,tcVal]);
+
+      const totals = useMemo(()=>({
+        principal: schedule.reduce((a,r)=>a+r.principal,0),
+        interes:   schedule.reduce((a,r)=>a+r.interes,  0),
+        seguro:    schedule.reduce((a,r)=>a+r.seguro,   0),
+        total:     schedule.reduce((a,r)=>a+r.total,    0),
+      }),[schedule]);
+
+      const TH  = { background:TEAL, color:"#fff", fontWeight:700, fontSize:11, padding:"7px 6px", textAlign:"center", whiteSpace:"nowrap", position:"sticky", top:0 };
+      const TD  = u => ({ padding:"5px 6px", fontSize:12, textAlign:"right", borderBottom:"1px solid #eee", background:u?"#fff8e1":"#fff", color:"#000" });
+      const TDc = u => ({ ...TD(u), textAlign:"center" });
+      const TOT = { padding:"7px 6px", color:"#fff", fontWeight:700, fontSize:12, textAlign:"right" };
+
+      const sec = (t,c=TEAL) => <div style={{ color:c, fontWeight:700, fontSize:15, marginBottom:14, borderBottom:`2px solid ${c}`, paddingBottom:6 }}>{t}</div>;
+      const card = (lbl,val,col,note) => (
+        <div key={lbl} style={{ background:"#f9f9f9", borderRadius:8, padding:"12px 14px", borderLeft:`4px solid ${col}` }}>
+          <div style={{ fontSize:11, color:GRAY, marginBottom:4 }}>{lbl}</div>
+          <div style={{ fontSize:17, fontWeight:800, color:"#000" }}>{sym}{fmt(val)}</div>
+          {note && <div style={{ fontSize:11, color:GRAY, marginTop:3 }}>{note}</div>}
+        </div>
+      );
+
+      const cuotaRegular = schedule.find(r=>!r.esUltima)?.total ?? schedule[0]?.total;
+
+      return (
+        <div style={{ fontFamily:"'Segoe UI',sans-serif", maxWidth:1150, margin:"0 auto", padding:16, background:"#f4f6f8", minHeight:"100vh" }}>
+
+          <div style={{ background:GREEN, borderRadius:10, padding:"14px 20px", marginBottom:16 }}>
+            <div style={{ color:"#fff", fontWeight:800, fontSize:20 }}>🧮 Plan de Pago C.R.</div>
+            <div style={{ color:"rgba(255,255,255,0.85)", fontSize:13 }}>
+              {modalidad==="nivelada"?"Cuota Nivelada — interés por días reales":"Crédito al Término — todo al vencimiento"}
+            </div>
+          </div>
+
+          <div style={{ display:"flex", gap:8, marginBottom:14 }}>
+            {[{id:"params",label:"⚙️ Parámetros"},{id:"tabla",label:"📊 Plan de Pago"}].map(t=>(
+              <button key={t.id} onClick={()=>setTab(t.id)} style={{
+                padding:"8px 18px", borderRadius:8, border:"none", cursor:"pointer", fontWeight:700, fontSize:14,
+                background:tab===t.id?TEAL:"#fff", color:tab===t.id?"#fff":GRAY,
+                boxShadow:tab===t.id?"0 2px 8px rgba(69,173,162,0.25)":"none"
+              }}>{t.label}</button>
+            ))}
+          </div>
+
+          {tab==="params" && (
+            <div style={{ display:"flex", flexDirection:"column", gap:14 }}>
+
+              <div style={{ background:"#fff", borderRadius:10, padding:20, boxShadow:"0 1px 6px rgba(0,0,0,0.07)" }}>
+                {sec("Modalidad")}
+                <div style={{ display:"flex", gap:12, flexWrap:"wrap" }}>
+                  {[
+                    {id:"nivelada",label:"Cuota Nivelada",desc:"Cuota fija todo el plazo."},
+                    {id:"termino", label:"Crédito al Término",desc:"Todo se paga al vencimiento."},
+                  ].map(({id,label,desc})=>(
+                    <div key={id} onClick={()=>setModalidad(id)} style={{
+                      flex:1, minWidth:200, padding:"14px 18px", borderRadius:10, cursor:"pointer",
+                      border:`2px solid ${modalidad===id?TEAL:"#ddd"}`,
+                      background:modalidad===id?"#f0fbfa":"#fafafa",
+                    }}>
+                      <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom:4 }}>
+                        <div style={{ width:16, height:16, borderRadius:"50%", border:`2px solid ${TEAL}`, background:modalidad===id?TEAL:"#fff", flexShrink:0 }}/>
+                        <span style={{ fontWeight:700, fontSize:14, color:modalidad===id?TEAL:"#333" }}>{label}</span>
+                      </div>
+                      <div style={{ fontSize:12, color:GRAY, paddingLeft:24 }}>{desc}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div style={{ background:"#fff", borderRadius:10, padding:20, boxShadow:"0 1px 6px rgba(0,0,0,0.07)" }}>
+                {sec("Datos del Crédito")}
+                <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fill,minmax(185px,1fr))", gap:14 }}>
+                  <Field label="Moneda"><Sel value={moneda} onChange={setMoneda} options={[{value:"USD",label:"Dólar (USD)"},{value:"CRC",label:"Colón (₡)"}]}/></Field>
+                  <Field label="Tipo de Cambio" note="₡ por $1"><Input value={tc} onChange={setTc} step="1" suffix="₡/$"/></Field>
+                  <Field label={`Monto Desembolso (${moneda})`}><Input value={fmt(montoDisplay,2).replace(/,/g,"")} onChange={handleMonto} step="0.01" suffix={sym}/></Field>
+                  {moneda==="CRC" && <Field label="Equivalente USD" note="Automático"><div style={{ border:"1.5px solid #eee", borderRadius:6, padding:"6px 10px", fontSize:14, background:"#f5f5f5", color:GRAY, fontWeight:600 }}>${fmt(montoUSD)}</div></Field>}
+                  <Field label="T. Interés Mensual" note="Ej: 2.53 → 2.53%"><Input value={tasaMensual} onChange={setTasaMensual} step="0.001" suffix="%"/></Field>
+                  <Field label="Plazo"><Input value={plazo} onChange={setPlazo} min="1" step="1" suffix="meses"/></Field>
+                  <Field label="Comisión" note={`${sym}${fmt(comisionDisplay)} — solo informativo`}><Input value={comisionPct} onChange={setComisionPct} step="0.01" suffix="%"/></Field>
+                  <Field label="Fecha de Entrega"><Input value={fechaEntrega} onChange={setFechaEntrega} type="date"/></Field>
+                  <Field label="Fecha 1ra Cuota"><Input value={fechaPC} onChange={setFechaPC} type="date"/></Field>
+                  <Field label="Fecha Vencimiento" note="Automática"><div style={{ border:"1.5px solid #eee", borderRadius:6, padding:"6px 10px", fontSize:14, background:"#f5f5f5", color:GRAY, fontWeight:600 }}>{fechaVenc}</div></Field>
+                </div>
+              </div>
+
+              <div style={{ background:"#fff", borderRadius:10, padding:20, boxShadow:"0 1px 6px rgba(0,0,0,0.07)" }}>
+                {sec("Seguros (Mapfre)")}
+                <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fill,minmax(200px,1fr))", gap:14, alignItems:"start" }}>
+                  <div>
+                    <Field label="Edad del Cliente" note=" "><Input value={edad} onChange={setEdad} min="18" max="90" step="1" suffix="años"/></Field>
+                    <div style={{ marginTop:6, padding:"6px 10px", background:parseInt(edad)>=64?"#fff8e1":"#f0faf0", borderRadius:6, fontSize:12, color:parseInt(edad)>=64?"#b26a00":"#2e7d32", fontWeight:600 }}>
+                      {labelRecargo(edad)}
+                    </div>
+                  </div>
+                  <div style={{ background:"#f9f9f9", borderRadius:8, padding:12 }}>
+                    <div style={{ fontWeight:700, fontSize:12, color:TEAL, marginBottom:8 }}>Seguro de Vida</div>
+                    <div style={{ display:"flex", justifyContent:"space-between", fontSize:12, marginBottom:4 }}><span>Prima fija:</span><span>${fmt(SEG_VIDA)}/mes</span></div>
+                    <div style={{ fontSize:10, color:GRAY }}>Cobertura máxima $4,000</div>
+                  </div>
+                  <div style={{ background:"#f9f9f9", borderRadius:8, padding:12 }}>
+                    <div style={{ fontWeight:700, fontSize:12, color:TEAL, marginBottom:8 }}>Seg. Saldo Deudor</div>
+                    <div style={{ display:"flex", justifyContent:"space-between", fontSize:12, marginBottom:4 }}><span>Tasa base:</span><span>$0.50/$1,000</span></div>
+                    <div style={{ display:"flex", justifyContent:"space-between", fontSize:12, marginBottom:4 }}><span>Recargo:</span><span>{labelRecargo(edad)}</span></div>
+                    <div style={{ display:"flex", justifyContent:"space-between", fontSize:13, fontWeight:700, borderTop:"1px solid #ddd", paddingTop:4 }}>
+                      <span>Mensual:</span><span style={{ color:GREEN }}>${fmt(SEG_VIDA+calcSegSD(montoUSD,edad))}</span>
+                    </div>
+                  </div>
+                </div>
+                <div style={{ marginTop:14 }}>
+                  <div style={{ fontSize:12, fontWeight:700, color:"#555", marginBottom:6 }}>Recargos por edad</div>
+                  <div style={{ display:"flex", gap:8, flexWrap:"wrap" }}>
+                    {[
+                      {rango:"< 64 años",r:"0%",    active:parseInt(edad)<64},
+                      {rango:"64–69",    r:"+50%",  active:parseInt(edad)>=64&&parseInt(edad)<=69},
+                      {rango:"70–74",    r:"+100%", active:parseInt(edad)>=70&&parseInt(edad)<=74},
+                      {rango:"75+",      r:"+150%", active:parseInt(edad)>=75},
+                    ].map(({rango,r,active})=>(
+                      <div key={rango} style={{ padding:"6px 12px", borderRadius:6, fontSize:12, fontWeight:active?700:400, background:active?TEAL:"#f0f0f0", color:active?"#fff":"#555", border:active?`2px solid ${TEAL}`:"2px solid transparent" }}>{rango} → {r}</div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {schedule.length>0 && (
+                <div style={{ background:"#fff", borderRadius:10, padding:20, boxShadow:"0 1px 6px rgba(0,0,0,0.07)" }}>
+                  {sec("Resumen",GREEN)}
+                  <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fill,minmax(160px,1fr))", gap:12 }}>
+                    {card("Monto Aprobado",       montoDisplay,                    GREEN)}
+                    {card("Comisión",              comisionDisplay,                 TEAL, `${comisionPct}% sobre el monto`)}
+                    {card("Monto a Entregar",      montoDisplay-comisionDisplay,    GREEN)}
+                    {modalidad==="nivelada"
+                      ? card("Cuota Regular",             cuotaRegular,                        TEAL)
+                      : card("Cuota al Vencimiento",      schedule[schedule.length-1]?.total,  TEAL)}
+                    {card("Total a Pagar",         totals.total,   GRAY)}
+                    {card("Total Intereses",       totals.interes, GRAY)}
+                    {card("Total Seguros",         totals.seguro,  GRAY)}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab==="tabla" && (
+            <div style={{ background:"#fff", borderRadius:10, padding:16, boxShadow:"0 1px 6px rgba(0,0,0,0.07)" }}>
+              {schedule.length===0
+                ? <div style={{ textAlign:"center", padding:40, color:GRAY }}>Ingresa los parámetros para generar el plan de pago.</div>
+                : <>
+                  <div style={{ marginBottom:12, display:"flex", justifyContent:"space-between", flexWrap:"wrap", gap:8, alignItems:"center" }}>
+                    <span style={{ fontWeight:700, color:"#333", fontSize:14 }}>{schedule.length} cuotas · {moneda} · T.C. {fmt(tcVal,0)}</span>
+                    <span style={{ fontSize:12, color:GRAY }}>{tasaMensual}% mensual · {edad} años</span>
+                  </div>
+                  <div style={{ overflowX:"auto" }}>
+                    <table style={{ borderCollapse:"collapse", width:"100%", minWidth:750 }}>
+                      <thead>
+                        <tr>
+                          {["No.","Fecha Pago","Días","Principal","Interés","Seguro","Estado","Total Cuota","Saldo Inicial","Saldo Final"].map(h=>(
+                            <th key={h} style={TH}>{h}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {schedule.map(row=>(
+                          <tr key={row.n}>
+                            <td style={TDc(row.esUltima)}>{row.n}</td>
+                            <td style={TDc(row.esUltima)}>{row.fecha}</td>
+                            <td style={TDc(row.esUltima)}>{row.dias}</td>
+                            <td style={TD(row.esUltima)}>{fmt(row.principal)}</td>
+                            <td style={TD(row.esUltima)}>{fmt(row.interes)}</td>
+                            <td style={TD(row.esUltima)}>{fmt(row.seguro)}</td>
+                            <td style={TDc(row.esUltima)}></td>
+                            <td style={{...TD(row.esUltima), fontWeight:700, color:row.esUltima&&modalidad==="termino"?"#b26a00":GREEN}}>{fmt(row.total)}</td>
+                            <td style={TD(row.esUltima)}>{fmt(row.saldoInicial)}</td>
+                            <td style={TD(row.esUltima)}>{fmt(row.saldoFinal)}</td>
+                          </tr>
+                        ))}
+                        <tr style={{ background:TEAL }}>
+                          <td colSpan={3} style={{...TOT,textAlign:"center"}}>Totales:</td>
+                          <td style={TOT}>{fmt(totals.principal)}</td>
+                          <td style={TOT}>{fmt(totals.interes)}</td>
+                          <td style={TOT}>{fmt(totals.seguro)}</td>
+                          <td style={TOT}></td>
+                          <td style={{...TOT,fontSize:13}}>{fmt(totals.total)}</td>
+                          <td colSpan={2}></td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                  <div style={{ marginTop:10, fontSize:11, color:GRAY }}>
+                    <div>Seguro: Vida ($1.52) + Saldo Deudor sobre monto desembolsado.</div>
+                    <div>Interés: Saldo × (Tasa mensual ÷ 30) × Días reales.</div>
+                  </div>
+                </>
+              }
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+
+    // Registrar Service Worker
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("/sw.js");
+      });
+    }
+  </script>
+</body>
+</html>
